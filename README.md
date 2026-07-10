@@ -208,8 +208,13 @@ cls [flags]
 | `-start` | | Start time (`2006-01-02T15:04` or relative like `-1h`) |
 | `-end` | | End time |
 | `-limit` | `50` | Results per page (max 100) |
-| `-page` | `1` | Page number |
+| `-after` | | Cursor for the next page — pass the `next_cursor` from the previous response |
 | `-json` | `false` | Output raw JSON |
+| `-server` | | Server URL (overrides config) |
+| `-api-key` | | API key (overrides config) |
+
+Pagination is cursor-based: when a response has `"has_more": true`, pass its
+`next_cursor` value to `-after` to fetch the next page.
 
 ### Examples
 
@@ -223,6 +228,14 @@ cls -labels "session=abc123"
 # JSON output for piping/scripting
 cls -labels "session=abc123" -json | jq '.entries[]'
 
-# Pagination
-cls -level error -limit 20 -page 2
+# Pagination (cursor-based): take next_cursor from one response, pass it to -after
+cls -level error -limit 20
+cls -level error -limit 20 -after "<next_cursor from previous response>"
 ```
+
+### Using with AI agents / Claude Code
+
+The CLI is built for AI coding agents (Claude Code, Codex, etc.) to pull a
+specific user's session while investigating a bug. A ready-made agent skill lives
+in [`docs/agent-skill.md`](docs/agent-skill.md) — copy it into your project's
+`.claude/skills/cls.md` and the agent can query logs on demand.

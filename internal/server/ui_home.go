@@ -140,7 +140,7 @@ type homeData struct {
 var homeFeatures = []homeFeature{
 	{"One script tag", "Drop cls.js into your page with an API key. No SDK, no build step — it hooks the console and streams logs."},
 	{"Search by anything", "Filter by session, user, app, environment, level, and time range. Click any label to pivot the whole view."},
-	{"Built for AI agents", "A companion CLI queries the same logs from the terminal, so an agent can pull one user's session on demand."},
+	{"Built for AI agents", "A companion CLI queries the same logs from the terminal — point Claude Code, Codex, or any coding agent at one user's session to investigate a bug. Ships with a drop-in agent skill."},
 	{"Team & API keys", "Invite your team into an organization, mint per-org API keys, and revoke them the moment they leak."},
 	{"Durable storage", "Logs land in Loki — durable, label-indexed, and fast to query over wide time windows."},
 	{"Self-hostable", "Ships as a single Go binary in one container. Run it on your own infrastructure, keep your data."},
