@@ -97,7 +97,7 @@ cd /tmp/cls-preview && python3 -m http.server 8901   # open http://localhost:890
 
 ## Deployment
 
-CI publishes a container image to GHCR on every push to `master` and every `v*`
+CI publishes a container image to GHCR on every push to `main` and every `img-v*`
 tag (`ghcr.io/kooler/consolelogserver`); it does not deploy anywhere itself. You
 can build locally or pull the prebuilt image, and update a running deployment via
 a GitHub `registry_package` webhook or a poller. See
@@ -253,3 +253,40 @@ The CLI is built for AI coding agents (Claude Code, Codex, etc.) to pull a
 specific user's session while investigating a bug. A ready-made agent skill lives
 in [`docs/agent-skill.md`](docs/agent-skill.md) — copy it into your project's
 `.claude/skills/cls.md` and the agent can query logs on demand.
+
+## Releasing
+
+The CLI and the server image are released independently, each with its own tag
+namespace, so releasing one never triggers the other.
+
+### CLI (`cls`)
+
+Pushing a `vX.Y.Z` tag runs [GoReleaser](https://goreleaser.com)
+(`.github/workflows/release-cls.yml`), which cross-compiles `cmd/cls`, attaches
+the archives / `.deb` / `.rpm` / checksums to a GitHub release, and updates the
+Homebrew formula in `kooler/homebrew-apps`.
+
+```bash
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+Use standard [semver](https://semver.org): bump patch for fixes, minor for new
+flags, major for breaking changes. The version is baked into the binary
+(`cls -version`). Requires a `HOMEBREW_TAP_TOKEN` repo secret with push access to
+the tap. Preview a release locally without publishing:
+
+```bash
+goreleaser release --snapshot --clean --skip=publish
+```
+
+### Server image
+
+The container image publishes automatically on every push to `main`
+(tagged `latest` + short SHA). To also cut a semver-tagged image, push an
+`img-vX.Y.Z` tag:
+
+```bash
+git tag img-v1.2.0
+git push origin img-v1.2.0
+```
