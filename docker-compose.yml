@@ -1,0 +1,38 @@
+services:
+  mysql:
+    image: mysql:8.4
+    env_file:
+      - .env
+    # Bound to loopback only: reachable for local debugging, never from the
+    # host's public interface. Internal service-to-service traffic uses the
+    # compose network and does not need a published port.
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docker/db_init:/docker-entrypoint-initdb.d:ro
+
+  loki:
+    image: grafana/loki:3.1.0
+    command: [ "-config.file=/etc/loki/config.yaml" ]
+    volumes:
+      - ./docker/loki:/etc/loki:ro
+      - loki-data:/loki
+    # Loki must never be internet-reachable. Bound to loopback only so it is
+    # not exposed on the host's public interface; cls reaches it over the
+    # compose network.
+    ports:
+      - "127.0.0.1:3100:3100"
+
+  cls:
+    # Build locally, or pull the prebuilt image instead:
+    #   image: ghcr.io/kooler/consolelogserver:latest
+    build: .
+    env_file:
+      - .env
+    depends_on: [ mysql, loki ]
+    ports: [ "8088:8088" ]
+
+volumes:
+  mysql-data:
+  loki-data:

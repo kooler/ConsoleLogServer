@@ -1,0 +1,9 @@
+# Keep the local Tailwind CLI binary (host-arch) out of the build context so the
+# Docker css stage downloads a Linux binary instead of running a macOS one.
+.bin/
+.preview-shots/
+.git/
+.idea/
+.claude/
+.env
+/cls

@@ -1,0 +1,9 @@
+.env
+.idea
+/cls
+/cls-server
+/bin/
+/.claude
+# Tailwind standalone CLI (downloaded on demand) + local preview screenshots
+.bin/
+.preview-shots/

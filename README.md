@@ -1,0 +1,228 @@
+# ConsoleLogServer
+
+[![CI](https://github.com/kooler/consolelogserver/actions/workflows/ci.yml/badge.svg)](https://github.com/kooler/consolelogserver/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-O'Saasy-blue.svg)](LICENSE.md)
+
+A small multitenant gateway to collect, store, and view browser `console` logs.
+The browser client batches console output to an `/ingest` endpoint; the server
+authenticates it by API key and forwards it to [Loki](https://grafana.com/oss/loki/)
+for storage. A built-in web UI (Google login) lets you search logs, manage API
+keys, and invite teammates. A companion CLI (`cls`) queries logs from the
+terminal.
+
+## Project layout
+
+```
+cmd/
+  cls-server/   # the gateway/server entrypoint (main → internal/server.Run)
+  cls/          # the log-query CLI
+internal/
+  server/       # all server code: auth, ingest, API, web UI, rate limiting, CSRF
+web/            # embedded static assets (compiled app.css, cls.js)
+tailwind/       # Tailwind input + standalone-CLI build script
+docker/         # Loki config + MySQL init/migrations
+docs/           # design/implementation notes
+```
+
+## Quick start
+
+Requires Go 1.24+ and Docker (for MySQL + Loki).
+
+```bash
+cp .env.example .env        # then edit values (DB_DSN, LOKI_URL, SESSION_SECRET, Google OIDC…)
+docker compose up --build   # starts mysql, loki, and cls on :8088
+```
+
+Then open http://localhost:8088.
+
+### Build from source
+
+```bash
+go build -o cls-server ./cmd/cls-server   # the gateway
+go build -o cls ./cmd/cls                 # the query CLI
+go test ./...                             # run the test suite
+```
+
+## Configuration
+
+The server is configured entirely through environment variables:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `LOKI_URL` | | Base URL of the Loki backend (required) |
+| `DB_DSN` | | MySQL DSN for the identity DB, e.g. `user:pass@tcp(mysql:3306)/logs?parseTime=true` (required) |
+| `SESSION_SECRET` | | Secret used to sign session cookies and CSRF tokens (required in prod) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URL` | | Google OIDC credentials for UI login |
+| `PUBLIC_BASE_URL` | | External base URL, e.g. `http://localhost:8088` |
+| `LISTEN_ADDR` | `:8088` | Address the HTTP server binds to |
+| `CORS_ORIGIN` | `*` | Allowed origin for `/ingest` and `/api/logs` (CORS applies only to those routes) |
+| `TRUST_PROXY` | `0` | When `1`, honor the first hop of `X-Forwarded-For` for per-IP rate limiting. Set only when running behind a trusted reverse proxy |
+| `MAX_BODY_BYTES` | | Max ingest body size |
+| `FORWARD_TIMEOUT_MS` / `QUERY_TIMEOUT_MS` | | Upstream Loki forward/query timeouts |
+
+### Security behavior
+
+- **Sessions** are signed with HMAC-SHA256 and validated against the database on each request, so role/org changes and user deletion take effect within seconds. Switching an existing deployment to this build invalidates all old cookies — **every user must log in once after deploy.**
+- **CSRF tokens** are required on all UI POST forms (key create/revoke, org name, invite create/revoke); requests without a valid token are rejected with 403.
+- **Rate limiting**: repeated API-key auth failures on `/ingest` and `/api/logs` are throttled per IP (10 failures/min → 429) to blunt argon2 brute-force/DoS.
+
+## Web UI & styling
+
+All pages — the public landing page at `/`, the login/invite screens, and the
+product UI (`/ui/logs`, `/ui/keys`, `/ui/org`) — share one design system built
+with Tailwind CSS. The shared HTML shell (header, theme toggle, footer) lives in
+`internal/server/ui_layout.go`; design tokens (warm-gray monochrome palette, dark-mode overrides,
+component classes) live in `tailwind/input.css`. Dark mode follows the OS
+preference automatically and can be toggled manually (persisted in `localStorage`).
+
+The compiled stylesheet `web/app.css` is **committed and embedded** via
+`go:embed`, so a plain `go build` works without any Node/CSS toolchain. Rebuild it
+after editing templates or `tailwind/input.css`:
+
+```bash
+sh tailwind/build.sh    # downloads the standalone Tailwind CLI to .bin/ and writes web/app.css
+```
+
+The Docker image rebuilds `web/app.css` from source in a dedicated stage (no Node
+required), so production always ships CSS that matches the current templates.
+
+### Previewing the pages without a backend
+
+Render every page with sample data to static HTML (no MySQL/Loki/OAuth needed):
+
+```bash
+PREVIEW_DIR=/tmp/cls-preview go test -run TestRenderPreviews ./internal/server
+cd /tmp/cls-preview && python3 -m http.server 8901   # open http://localhost:8901/logs.html
+```
+
+## Deployment
+
+CI publishes a container image to GHCR on every push to `master` and every `v*`
+tag (`ghcr.io/kooler/consolelogserver`); it does not deploy anywhere itself. You
+can build locally or pull the prebuilt image, and update a running deployment via
+a GitHub `registry_package` webhook or a poller. See
+[docs/deployment.md](docs/deployment.md) for the full self-hosting and
+auto-update guide.
+
+Run the migrations in `docker/db_init/` in order on a fresh database. The init scripts run automatically only on a fresh MySQL volume; for an **existing** database, apply new migrations manually:
+
+```bash
+mysql -u <user> -p <db> < docker/db_init/migration2.sql
+```
+
+`migration2.sql` adds a unique constraint on `api_keys.key_prefix`.
+
+## Security notes
+
+- **Do not publish the Loki (`3100`) or MySQL (`3306`) ports to a public network.** The provided `docker-compose.yml` binds them to `127.0.0.1` only. Loki has no authentication and must never be internet-reachable — anyone who can reach it can read or write all tenants' logs.
+- Only the `cls` service (`8088`) should be exposed, ideally behind a TLS-terminating reverse proxy.
+- Keep `SESSION_SECRET` secret and rotate it if it may have leaked (rotation logs out all users).
+
+## Tracking example
+### Vanilla JS
+```html
+<script src="https://<host>/static/cls.js" defer></script>
+<script>
+    window.addEventListener('DOMContentLoaded', () => {
+        CLS.init({
+            endpoint: 'https://<host>/ingest',
+            apiKey:   'ak_live_<PREFIX>.<SECRET>',
+            defaultLabels: { app: 'my-vue-app', env: 'prod' },
+            batchIntervalMs: 1000, // flush every 1 second
+            maxBatch: 5            // ...or after 5 messages
+        });
+
+        CLS.identify({ userId: 'u123' });
+        CLS.hookConsole();
+    });
+</script>
+```
+### Vue 3
+Add the following env variables to your `.env` file:
+```
+VITE_LOGGER_KEY=<your key>
+VITE_ENV_MODE=<prod|dev|test|local|any>
+```
+
+Run this once you obtained id of the current user:
+```js
+try {
+  if (CLS && import.meta.env.VITE_LOGGER_KEY && import.meta.env.VITE_ENV_MODE) {
+    if (!window.loggerInitialized) {
+      window.loggerInitialized = true;
+      CLS.init({
+        endpoint: 'https://consolelog.tinyapp.click/ingest',
+        apiKey: import.meta.env.VITE_LOGGER_KEY,
+        defaultLabels: {app: 'my-vue-app', env: import.meta.env.VITE_ENV_MODE},
+        batchIntervalMs: 1000, // flush every 1 second
+        maxBatch: 5            // ...or after 5 messages
+      });
+
+      CLS.identify({userId: logged_in_user_id}); // replace with actual user id
+      CLS.hookConsole();
+      console.log("Logger initialized");
+    }
+  } else {
+    console.log('Logger not initialized, missing configuration.');
+  }
+} catch (error) {
+  console.error('Unable to init log reporting:', error);
+}
+```
+
+## CLI
+
+Command-line tool for querying logs. Useful for AI agents investigating issues in specific sessions.
+
+### Build
+
+```bash
+go install github.com/kooler/consolelogserver/cmd/cls@latest   # installs `cls` to $GOBIN
+# or, from a checkout:
+go build -o cls ./cmd/cls
+```
+
+### Configure
+
+Create `~/.config/cls` for global config:
+```
+server=https://consolelog.tinyapp.click
+api_key=ak_live_PREFIX.SECRET
+```
+
+Or create `.cls.config` in a project directory for per-project config (takes priority over global).
+
+Environment variables `CLS_SERVER` and `CLS_API_KEY` override config files.
+
+### Usage
+
+```
+cls [flags]
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-q` | | Substring search in log messages |
+| `-labels` | | Label filter CSV (e.g. `session=abc,app=myapp,env=prod`) |
+| `-level` | | Level filter: `error`, `warn`, `info`, `debug` |
+| `-start` | | Start time (`2006-01-02T15:04` or relative like `-1h`) |
+| `-end` | | End time |
+| `-limit` | `50` | Results per page (max 100) |
+| `-page` | `1` | Page number |
+| `-json` | `false` | Output raw JSON |
+
+### Examples
+
+```bash
+# Recent errors
+cls -level error -start -1h
+
+# Logs for a specific session
+cls -labels "session=abc123"
+
+# JSON output for piping/scripting
+cls -labels "session=abc123" -json | jq '.entries[]'
+
+# Pagination
+cls -level error -limit 20 -page 2
+```

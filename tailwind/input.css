@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+/* Scan Go template strings for utility classes. */
+@source "../**/*.go";
+
+/* Class-based dark mode: the no-flash head script toggles .dark on <html>. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+  Design tokens. Utilities generated from @theme reference these CSS variables,
+  so overriding them under .dark switches the whole palette with no dark: variants
+  needed on individual elements. Warm-gray monochrome, terminal-flavored.
+*/
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace;
+
+  /* Light (default) */
+  --color-bg: #f4f0ec;        /* warm paper */
+  --color-surface: #fbf9f6;   /* raised panels */
+  --color-fg: #1c1a17;        /* near-black, warm */
+  --color-muted: #78706a;     /* secondary text */
+  --color-faint: #a8a29a;     /* tertiary / placeholders */
+  --color-border: #e0d9d1;    /* hairlines */
+  --color-accent: #b4530a;    /* amber — links, markers, focus */
+  --color-accent-fg: #fbf9f6; /* text on solid accent/dark buttons */
+
+  /* Log levels + semantic tints (light) */
+  --color-error: #c2410c;
+  --color-warn: #b45309;
+  --color-info: #2563eb;
+  --color-debug: #78706a;
+  --color-row-error: #fbeee6;
+  --color-row-warn: #f8f1e3;
+}
+
+.dark {
+  --color-bg: #191614;        /* warm charcoal */
+  --color-surface: #211d1a;
+  --color-fg: #ece7e1;
+  --color-muted: #a39c93;
+  --color-faint: #6f6862;
+  --color-border: #332e29;
+  --color-accent: #f0a044;    /* brighter amber for dark bg */
+  --color-accent-fg: #191614;
+
+  --color-error: #f27b53;
+  --color-warn: #e0a44a;
+  --color-info: #6ea8fe;
+  --color-debug: #a39c93;
+  --color-row-error: #2a1c16;
+  --color-row-warn: #271f13;
+}
+
+/* Smooth theme switch without animating layout. */
+@layer base {
+  html { color-scheme: light dark; }
+  body { transition: background-color 0.15s ease, color 0.15s ease; }
+
+  /* Terminal-style selection + focus */
+  ::selection { background: color-mix(in srgb, var(--color-accent) 28%, transparent); }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Reusable controls shared across product pages, so markup stays readable and
+   every input/button/badge is consistent. */
+@layer components {
+  .panel { @apply rounded-lg border border-border bg-surface; }
+  .lbl { @apply block font-mono text-[11px] uppercase tracking-wider text-muted mb-1; }
+  .input {
+    @apply w-full rounded-md border border-border bg-bg px-3 py-2 text-sm text-fg
+           placeholder:text-faint focus:border-accent focus:outline-none;
+  }
+  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium transition-all cursor-pointer whitespace-nowrap; }
+  .btn-primary { @apply border border-fg bg-fg text-accent-fg hover:opacity-90; }
+  .btn-ghost { @apply border border-border text-fg hover:border-faint hover:bg-bg; }
+  .btn-danger { @apply border border-border text-error hover:border-error hover:bg-[color-mix(in_srgb,var(--color-error)_10%,transparent)]; }
+  .badge { @apply inline-flex items-center gap-1 rounded border border-border bg-bg px-1.5 py-0.5 font-mono text-xs text-muted; }
+  .eyebrow { @apply font-mono text-[11px] uppercase tracking-widest text-faint; }
+}
+
+/* Log-level accents + row tints. Plain rules (not utilities) since the class
+   name is built dynamically in the template as lvl-{{.LevelClass}}. */
+.lvl-error { color: var(--color-error); }
+.lvl-warn  { color: var(--color-warn); }
+.lvl-info  { color: var(--color-info); }
+.lvl-debug { color: var(--color-debug); }
+.row-error { background: var(--color-row-error); }
+.row-warn  { background: var(--color-row-warn); }
