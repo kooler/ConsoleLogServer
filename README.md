@@ -1,6 +1,6 @@
 # ConsoleLogServer
 
-[![CI](https://github.com/kooler/consolelogserver/actions/workflows/ci.yml/badge.svg)](https://github.com/kooler/consolelogserver/actions/workflows/ci.yml)
+[![CI](https://github.com/kooler/ConsoleLogServer/actions/workflows/ci.yml/badge.svg)](https://github.com/kooler/ConsoleLogServer/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-O'Saasy-blue.svg)](LICENSE.md)
 
 A small multitenant gateway to collect, store, and view browser `console` logs.
@@ -174,13 +174,27 @@ try {
 
 Command-line tool for querying logs. Useful for AI agents investigating issues in specific sessions.
 
-### Build
+### Install
 
+The CLI ships on its own, so every developer on a team can install just `cls`
+and point it at your shared server — no server checkout required.
+
+**Homebrew** (macOS/Linux):
+```bash
+brew install kooler/apps/cls
+```
+
+**Prebuilt binaries / packages:** download the archive (or `.deb`/`.rpm`) for
+your platform from the [releases page](https://github.com/kooler/ConsoleLogServer/releases).
+
+**From source** (requires the Go toolchain):
 ```bash
 go install github.com/kooler/consolelogserver/cmd/cls@latest   # installs `cls` to $GOBIN
 # or, from a checkout:
 go build -o cls ./cmd/cls
 ```
+
+Check the installed version with `cls -version`.
 
 ### Configure
 

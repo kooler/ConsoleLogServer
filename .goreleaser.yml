@@ -1,0 +1,73 @@
+version: 2
+
+# Releases ONLY the `cls` query CLI, triggered by plain `vX.Y.Z` tags
+# (see .github/workflows/release-cls.yml). The server (cmd/cls-server) is
+# shipped separately as a container image and uses its own `img-v*` tags,
+# so a CLI release and a server release never trigger one another.
+
+builds:
+  - id: cls
+    binary: cls
+    main: ./cmd/cls
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X main.version={{.Version}}
+      - -X main.commit={{.ShortCommit}}
+      - -X main.date={{.Date}}
+
+archives:
+  - formats: [tar.gz]
+    name_template: "cls_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE.md
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"
+
+nfpms:
+  - package_name: cls
+    vendor: kooler
+    homepage: https://github.com/kooler/ConsoleLogServer
+    maintainer: kooler
+    description: "CLI for querying Console Log Server logs"
+    license: "O'Saasy License Agreement"
+    formats:
+      - deb
+      - rpm
+
+brews:
+  - name: cls
+    repository:
+      owner: kooler
+      name: homebrew-apps
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    directory: Formula
+    homepage: https://github.com/kooler/ConsoleLogServer
+    description: "CLI for querying Console Log Server logs"
+    license: "O'Saasy License Agreement"
+    test: |
+      system "#{bin}/cls", "-version"
+    install: |
+      bin.install "cls"

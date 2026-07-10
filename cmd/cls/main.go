@@ -16,6 +16,13 @@ import (
 	"time"
 )
 
+// Set via -ldflags at release time by GoReleaser.
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
+
 type config struct {
 	Server string
 	APIKey string
@@ -50,7 +57,13 @@ func main() {
 	jsonOut := flag.Bool("json", false, "output raw JSON (for AI agents / piping)")
 	serverF := flag.String("server", "", "server URL (overrides config)")
 	apiKeyF := flag.String("api-key", "", "API key (overrides config)")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("cls %s (commit %s, built %s)\n", version, commit, date)
+		return
+	}
 
 	cfg := loadConfig()
 	if *serverF != "" {
