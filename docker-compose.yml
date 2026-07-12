@@ -1,8 +1,9 @@
 services:
   mysql:
     image: mysql:8.4
-    env_file:
-      - .env
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: logs
     # Bound to loopback only: reachable for local debugging, never from the
     # host's public interface. Internal service-to-service traffic uses the
     # compose network and does not need a published port.
@@ -28,8 +29,17 @@ services:
     # Build locally, or pull the prebuilt image instead:
     #   image: ghcr.io/kooler/consolelogserver:latest
     build: .
-    env_file:
-      - .env
+    # Structural values default to the compose service graph; override any of
+    # them in .env (bring your own DB/Loki, change the public URL, etc.).
+    environment:
+      LOKI_URL: ${LOKI_URL:-http://loki:3100}
+      DB_DSN: ${DB_DSN:-root:${MYSQL_ROOT_PASSWORD}@tcp(mysql:3306)/logs?parseTime=true}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8088}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-http://localhost:8088/oidc/callback}
     depends_on: [ mysql, loki ]
     ports: [ "8088:8088" ]
 

@@ -1,0 +1,38 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: logs
+    ports: [ "127.0.0.1:3306:3306" ]   # loopback only — never expose
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docker/db_init:/docker-entrypoint-initdb.d:ro
+
+  loki:
+    image: grafana/loki:3.1.0
+    command: [ "-config.file=/etc/loki/config.yaml" ]
+    ports: [ "127.0.0.1:3100:3100" ]   # loopback only — Loki has no auth
+    volumes:
+      - ./docker/loki:/etc/loki:ro
+      - loki-data:/loki
+
+  cls:
+    image: ghcr.io/kooler/consolelogserver:latest
+    # Structural values default to the compose service graph; override any of
+    # them in .env (bring your own DB/Loki, change the public URL, etc.).
+    environment:
+      LOKI_URL: ${LOKI_URL:-http://loki:3100}
+      DB_DSN: ${DB_DSN:-root:${MYSQL_ROOT_PASSWORD}@tcp(mysql:3306)/logs?parseTime=true}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8088}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-http://localhost:8088/oidc/callback}
+    depends_on: [ mysql, loki ]
+    ports: [ "8088:8088" ]             # the only service you expose
+
+volumes:
+  mysql-data:
+  loki-data:

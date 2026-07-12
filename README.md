@@ -3,37 +3,28 @@
 [![CI](https://github.com/kooler/ConsoleLogServer/actions/workflows/ci.yml/badge.svg)](https://github.com/kooler/ConsoleLogServer/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-O'Saasy-blue.svg)](LICENSE.md)
 
-A small multitenant gateway to collect, store, and view browser `console` logs.
-The browser client batches console output to an `/ingest` endpoint; the server
-authenticates it by API key and forwards it to [Loki](https://grafana.com/oss/loki/)
-for storage. A built-in web UI (Google login) lets you search logs, manage API
-keys, and invite teammates. A companion CLI (`cls`) queries logs from the
-terminal.
+## Why
+Every frontend app logs useful info into console.log and every developer would like to know when something drops into `console.error`. Despite there beeing lots of great SaaS services to track that, you wouldn't want to pay the subsciption for every pet project, MVP, or a small web app you are building. 
 
-## Project layout
+That's the reason why ConsoleLogServer was created. It's made to be lightweight, easy to start (minimal docker compose) and do just one job -- collect and let you query the logs. *And let your AI agent access those logs as well*.
 
-```
-cmd/
-  cls-server/   # the gateway/server entrypoint (main → internal/server.Run)
-  cls/          # the log-query CLI
-internal/
-  server/       # all server code: auth, ingest, API, web UI, rate limiting, CSRF
-web/            # embedded static assets (compiled app.css, cls.js)
-tailwind/       # Tailwind input + standalone-CLI build script
-docker/         # Loki config + MySQL init/migrations
-docs/           # design/implementation notes
-```
+It uses Loki as log storage and consist of:
+- tiny browser client to batch console output and send it to the server
+- the server to authenticate incoming requests and forward data to [Loki](https://grafana.com/oss/loki/) for storage, plus provide a simple UI to search logs, manage API keys, and invite teammates
+- a CLI tool (`cls`) for querying logs from the terminal (or AI agent).
 
-## Quick start
+## Running it
+### Docker compose
 
-Requires Go 1.24+ and Docker (for MySQL + Loki).
+The simplest way to run it is via docker compose using image published in this repo.
 
+You can use the installer script [`install_cls.sh`](install_cls.sh) that downloads everything needed (docker-compose template and config files):
 ```bash
-cp .env.example .env        # then edit values (DB_DSN, LOKI_URL, SESSION_SECRET, Google OIDC…)
-docker compose up --build   # starts mysql, loki, and cls on :8088
+curl -fsSL https://raw.githubusercontent.com/kooler/ConsoleLogServer/main/install_cls.sh | sh
+# edit .env (set MYSQL_ROOT_PASSWORD and SESSION_SECRET; Google OIDC optional), then:
+docker compose up -d   # cls on http://localhost:8088
 ```
-
-Then open http://localhost:8088.
+or if you'd like to have more control, just check what the script does and do it your way.
 
 ### Build from source
 
@@ -43,14 +34,16 @@ go build -o cls ./cmd/cls                 # the query CLI
 go test ./...                             # run the test suite
 ```
 
+You'd also need to run Loki and MySQL (or MariaDB) separately and provide connection strings via .env.
+
 ## Configuration
 
 The server is configured entirely through environment variables:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `LOKI_URL` | | Base URL of the Loki backend (required) |
-| `DB_DSN` | | MySQL DSN for the identity DB, e.g. `user:pass@tcp(mysql:3306)/logs?parseTime=true` (required) |
+| `LOKI_URL` | | Base URL of the Loki backend — defaulted to docker-compose host |
+| `DB_DSN` | | MySQL DSN for the identity DB, e.g. `user:pass@tcp(mysql:3306)/logs?parseTime=true` — defaulted to docker-compose host |
 | `SESSION_SECRET` | | Secret used to sign session cookies and CSRF tokens (required in prod) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URL` | | Google OIDC credentials for UI login |
 | `PUBLIC_BASE_URL` | | External base URL, e.g. `http://localhost:8088` |
@@ -66,59 +59,7 @@ The server is configured entirely through environment variables:
 - **CSRF tokens** are required on all UI POST forms (key create/revoke, org name, invite create/revoke); requests without a valid token are rejected with 403.
 - **Rate limiting**: repeated API-key auth failures on `/ingest` and `/api/logs` are throttled per IP (10 failures/min → 429) to blunt argon2 brute-force/DoS.
 
-## Web UI & styling
-
-All pages — the public landing page at `/`, the login/invite screens, and the
-product UI (`/ui/logs`, `/ui/keys`, `/ui/org`) — share one design system built
-with Tailwind CSS. The shared HTML shell (header, theme toggle, footer) lives in
-`internal/server/ui_layout.go`; design tokens (warm-gray monochrome palette, dark-mode overrides,
-component classes) live in `tailwind/input.css`. Dark mode follows the OS
-preference automatically and can be toggled manually (persisted in `localStorage`).
-
-The compiled stylesheet `web/app.css` is **committed and embedded** via
-`go:embed`, so a plain `go build` works without any Node/CSS toolchain. Rebuild it
-after editing templates or `tailwind/input.css`:
-
-```bash
-sh tailwind/build.sh    # downloads the standalone Tailwind CLI to .bin/ and writes web/app.css
-```
-
-The Docker image rebuilds `web/app.css` from source in a dedicated stage (no Node
-required), so production always ships CSS that matches the current templates.
-
-### Previewing the pages without a backend
-
-Render every page with sample data to static HTML (no MySQL/Loki/OAuth needed):
-
-```bash
-PREVIEW_DIR=/tmp/cls-preview go test -run TestRenderPreviews ./internal/server
-cd /tmp/cls-preview && python3 -m http.server 8901   # open http://localhost:8901/logs.html
-```
-
-## Deployment
-
-CI publishes a container image to GHCR on every push to `main` and every `img-v*`
-tag (`ghcr.io/kooler/consolelogserver`); it does not deploy anywhere itself. You
-can build locally or pull the prebuilt image, and update a running deployment via
-a GitHub `registry_package` webhook or a poller. See
-[docs/deployment.md](docs/deployment.md) for the full self-hosting and
-auto-update guide.
-
-Run the migrations in `docker/db_init/` in order on a fresh database. The init scripts run automatically only on a fresh MySQL volume; for an **existing** database, apply new migrations manually:
-
-```bash
-mysql -u <user> -p <db> < docker/db_init/migration2.sql
-```
-
-`migration2.sql` adds a unique constraint on `api_keys.key_prefix`.
-
-## Security notes
-
-- **Do not publish the Loki (`3100`) or MySQL (`3306`) ports to a public network.** The provided `docker-compose.yml` binds them to `127.0.0.1` only. Loki has no authentication and must never be internet-reachable — anyone who can reach it can read or write all tenants' logs.
-- Only the `cls` service (`8088`) should be exposed, ideally behind a TLS-terminating reverse proxy.
-- Keep `SESSION_SECRET` secret and rotate it if it may have leaked (rotation logs out all users).
-
-## Tracking example
+## Tracking code example
 ### Vanilla JS
 ```html
 <script src="https://<host>/static/cls.js" defer></script>
@@ -176,16 +117,12 @@ Command-line tool for querying logs. Useful for AI agents investigating issues i
 
 ### Install
 
-The CLI ships on its own, so every developer on a team can install just `cls`
-and point it at your shared server — no server checkout required.
+The CLI ships on its own and can be installed from brew or by downloading .deb/.rpm from the [releases page](https://github.com/kooler/ConsoleLogServer/releases).
 
 **Homebrew** (macOS/Linux):
 ```bash
 brew install kooler/apps/cls
 ```
-
-**Prebuilt binaries / packages:** download the archive (or `.deb`/`.rpm`) for
-your platform from the [releases page](https://github.com/kooler/ConsoleLogServer/releases).
 
 **From source** (requires the Go toolchain):
 ```bash
@@ -250,9 +187,55 @@ cls -level error -limit 20 -after "<next_cursor from previous response>"
 ### Using with AI agents / Claude Code
 
 The CLI is built for AI coding agents (Claude Code, Codex, etc.) to pull a
-specific user's session while investigating a bug. A ready-made agent skill lives
+specific user's session while investigating a bug. You get started with the agent skill 
 in [`docs/agent-skill.md`](docs/agent-skill.md) — copy it into your project's
 `.claude/skills/cls.md` and the agent can query logs on demand.
+
+
+## Web UI & styling
+
+All pages — the public landing page at `/`, the login/invite screens, and the
+product UI (`/ui/logs`, `/ui/keys`, `/ui/org`) — share one design system built
+with Tailwind CSS. The shared HTML shell (header, theme toggle, footer) lives in
+`internal/server/ui_layout.go`; design tokens (warm-gray monochrome palette, dark-mode overrides,
+component classes) live in `tailwind/input.css`. Dark mode follows the OS
+preference automatically and can be toggled manually (persisted in `localStorage`).
+
+The compiled stylesheet `web/app.css` is **committed and embedded** via
+`go:embed`, so a plain `go build` works without any Node/CSS toolchain. Rebuild it
+after editing templates or `tailwind/input.css`:
+
+```bash
+sh tailwind/build.sh    # downloads the standalone Tailwind CLI to .bin/ and writes web/app.css
+```
+
+The Docker image rebuilds `web/app.css` from source in a dedicated stage (no Node
+required), so production always ships CSS that matches the current templates.
+
+### Previewing the pages without a backend
+
+Render every page with sample data to static HTML (no MySQL/Loki/OAuth needed):
+
+```bash
+PREVIEW_DIR=/tmp/cls-preview go test -run TestRenderPreviews ./internal/server
+cd /tmp/cls-preview && python3 -m http.server 8901   # open http://localhost:8901/logs.html
+```
+
+## Deployment
+
+Run the migrations in `docker/db_init/` in order on a fresh database. The init scripts run automatically only on a fresh MySQL volume; for an **existing** database, apply new migrations manually:
+
+```bash
+mysql -u <user> -p <db> < docker/db_init/migration2.sql
+```
+
+`migration2.sql` adds a unique constraint on `api_keys.key_prefix`.
+
+## Security notes
+
+- **Do not publish the Loki (`3100`) or MySQL (`3306`) ports to a public network.** The provided `docker-compose.yml` binds them to `127.0.0.1` only. Loki has no authentication and must never be internet-reachable — anyone who can reach it can read or write all tenants' logs.
+- Only the `cls` service (`8088`) should be exposed, ideally behind a TLS-terminating reverse proxy.
+- Keep `SESSION_SECRET` secret and rotate it if it may have leaked (rotation logs out all users).
 
 ## Releasing
 
