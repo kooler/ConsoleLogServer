@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexedwards/argon2id"
 	"github.com/go-sql-driver/mysql"
 )
 
@@ -38,11 +37,8 @@ func createAPIKeyWithRetry(ctx context.Context, db *DB, orgID, createdBy int64, 
 		secret := randString(24) // long secret
 		full := "ak_live_" + suffix + "." + secret
 
-		hash, err := argon2id.CreateHash(secret, argon2id.DefaultParams)
-		if err != nil {
-			return "", fmt.Errorf("hash api key: %w", err)
-		}
-		_, err = db.ExecContext(ctx,
+		hash := hashAPIKeySecret(secret)
+		_, err := db.ExecContext(ctx,
 			`INSERT INTO api_keys (org_id, key_prefix, key_hash, created_by, note) VALUES (?, ?, ?, ?, ?)`,
 			orgID, suffix, hash, createdBy, note)
 		if err == nil {

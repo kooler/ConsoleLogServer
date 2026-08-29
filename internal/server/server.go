@@ -119,7 +119,14 @@ func withCORS(origin string, h http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Log-Secret")
+		// These endpoints authenticate on a header, never a cookie, so the API key
+		// is the access control and any requested header may be allowed.
+		allowHeaders := "Content-Type, Authorization, X-Log-Secret"
+		if req := r.Header.Get("Access-Control-Request-Headers"); req != "" {
+			allowHeaders = req
+			w.Header().Add("Vary", "Access-Control-Request-Headers")
+		}
+		w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
 		w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.Header().Set("Access-Control-Max-Age", "600")

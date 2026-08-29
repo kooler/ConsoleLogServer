@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,10 +67,7 @@ func TestTransientDBErrorDoesNotPoisonNegativeCache(t *testing.T) {
 	db := &DB{rawDB}
 
 	const secret = "topsecret-value"
-	hash, err := argon2id.CreateHash(secret, argon2id.DefaultParams)
-	if err != nil {
-		t.Fatalf("hash: %v", err)
-	}
+	hash := hashAPIKeySecret(secret)
 	const token = "ak_live_9X2fQh." + secret
 
 	// First lookup fails with a transient error; second must still reach the DB
@@ -127,10 +125,7 @@ func TestPositiveCacheAndRevokeInvalidation(t *testing.T) {
 	db := &DB{rawDB}
 
 	const secret = "topsecret-value"
-	hash, err := argon2id.CreateHash(secret, argon2id.DefaultParams)
-	if err != nil {
-		t.Fatalf("hash: %v", err)
-	}
+	hash := hashAPIKeySecret(secret)
 	const token = "ak_live_9X2fQh." + secret
 
 	rows := func() *sqlmock.Rows {
@@ -245,5 +240,64 @@ func TestNegativeCacheEviction(t *testing.T) {
 	apiKeyNegMu.Unlock()
 	if n > apiKeyNegMax {
 		t.Fatalf("negative cache grew past cap after reset: %d", n)
+	}
+}
+
+// Secrets hashed in the current format verify, and a wrong secret does not.
+func TestHashAPIKeySecretRoundTrip(t *testing.T) {
+	const secret = "topsecret-value"
+	stored := hashAPIKeySecret(secret)
+
+	if !strings.HasPrefix(stored, apiKeySHA256Prefix) {
+		t.Fatalf("stored hash = %q, want %q prefix", stored, apiKeySHA256Prefix)
+	}
+	ok, legacy := verifyAPIKeySecret(secret, stored)
+	if !ok || legacy {
+		t.Errorf("verify(correct) = (%v, %v), want (true, false)", ok, legacy)
+	}
+	if ok, _ := verifyAPIKeySecret("wrong-value", stored); ok {
+		t.Error("verify(wrong) = true, want false")
+	}
+	// A truncated/corrupt stored hash must fail closed, not panic.
+	if ok, _ := verifyAPIKeySecret(secret, apiKeySHA256Prefix+"zzzz"); ok {
+		t.Error("verify(corrupt hash) = true, want false")
+	}
+}
+
+// argon2id hashes verify, report legacy, and are rewritten in the current
+// format on the next successful verification.
+func TestLegacyArgon2HashVerifiesAndUpgrades(t *testing.T) {
+	resetAPIKeyCaches()
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock: %v", err)
+	}
+	defer func() { _ = rawDB.Close() }()
+	db := &DB{rawDB}
+
+	const secret = "topsecret-value"
+	legacyHash, err := argon2id.CreateHash(secret, argon2id.DefaultParams)
+	if err != nil {
+		t.Fatalf("hash: %v", err)
+	}
+	if ok, legacy := verifyAPIKeySecret(secret, legacyHash); !ok || !legacy {
+		t.Fatalf("verify(legacy) = (%v, %v), want (true, true)", ok, legacy)
+	}
+	if ok, _ := verifyAPIKeySecret("wrong-value", legacyHash); ok {
+		t.Error("verify(wrong, legacy) = true, want false")
+	}
+
+	mock.ExpectQuery(selectAPIKeyRe).WithArgs("9X2fQh").
+		WillReturnRows(sqlmock.NewRows([]string{"org_key", "key_hash", "revoked_at"}).
+			AddRow("org_live", legacyHash, nil))
+	mock.ExpectExec(`UPDATE api_keys SET key_hash`).
+		WithArgs(hashAPIKeySecret(secret), "9X2fQh").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	if org, ok := db.verifyAPIKey(context.Background(), "ak_live_9X2fQh."+secret); !ok || org != "org_live" {
+		t.Fatalf("verify = (%q, %v), want (org_live, true)", org, ok)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("db expectations (query then in-place hash upgrade): %v", err)
 	}
 }

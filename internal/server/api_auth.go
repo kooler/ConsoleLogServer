@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -21,17 +22,42 @@ type apiKeyRow struct {
 	Revoked sql.NullTime
 }
 
-// argon2id verification is expensive (~64 MB + CPU per call) and was running on
-// every ingest request. Cache successful verifications keyed by the SHA-256 of
-// the presented token. A revoked or rotated key keeps working for up to TTL.
+// apiKeySHA256Prefix tags hashes in this format; untagged hashes are argon2id.
+const apiKeySHA256Prefix = "sha256:"
+
+// hashAPIKeySecret hashes an API key secret for storage. Secrets are 24
+// crypto/rand characters over a 62-char alphabet (~143 bits), so a fast hash is
+// sufficient: there is no low-entropy input to brute force.
+func hashAPIKeySecret(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return apiKeySHA256Prefix + hex.EncodeToString(sum[:])
+}
+
+// verifyAPIKeySecret checks secret against either hash format. legacy reports an
+// argon2id hash, which the caller should rewrite via hashAPIKeySecret.
+func verifyAPIKeySecret(secret, stored string) (ok bool, legacy bool) {
+	if encoded, found := strings.CutPrefix(stored, apiKeySHA256Prefix); found {
+		want, err := hex.DecodeString(encoded)
+		if err != nil {
+			return false, false
+		}
+		got := sha256.Sum256([]byte(secret))
+		return subtle.ConstantTimeCompare(got[:], want) == 1, false
+	}
+	match, err := argon2id.ComparePasswordAndHash(secret, stored)
+	return err == nil && match, true
+}
+
+// Cache successful verifications keyed by the SHA-256 of the presented token,
+// so the hot ingest path skips the DB lookup entirely. A revoked or rotated key
+// keeps working for up to TTL.
 const (
 	apiKeyCacheTTL = 5 * time.Minute
 	apiKeyCacheMax = 10000
 
 	// Negative cache: failed verifications are remembered briefly so a flood of
-	// the *same* garbage token skips the DB lookup and the expensive argon2
-	// comparison entirely. Kept short so a key that starts working (e.g. a race
-	// with creation) is not locked out for long.
+	// the *same* garbage token skips the DB lookup entirely. Kept short so a key
+	// that starts working (e.g. a race with creation) is not locked out for long.
 	apiKeyNegTTL = time.Minute
 	apiKeyNegMax = 10000
 )
@@ -201,13 +227,27 @@ func (db *DB) verifyAPIKey(ctx context.Context, presented string) (string, bool)
 		return "", false
 	}
 
-	match, _ := argon2id.ComparePasswordAndHash(secret, row.KeyHash)
+	match, legacy := verifyAPIKeySecret(secret, row.KeyHash)
 	if !match {
 		log.Println("api key secret does not match")
 		apiKeyNegStore(presented)
 		return "", false
 	}
+	if legacy {
+		db.upgradeAPIKeyHash(ctx, key, secret)
+	}
 
 	apiKeyCacheStore(presented, row.OrgKey, key)
 	return row.OrgKey, true
+}
+
+// upgradeAPIKeyHash rewrites a verified argon2id hash in the current format.
+// Best-effort: on failure the next cache miss just verifies with argon2 again.
+func (db *DB) upgradeAPIKeyHash(ctx context.Context, keyPrefix, secret string) {
+	if _, err := db.ExecContext(ctx,
+		`UPDATE api_keys SET key_hash = ? WHERE key_prefix = ?`,
+		hashAPIKeySecret(secret), keyPrefix,
+	); err != nil {
+		log.Println("api key hash upgrade failed: ", keyPrefix, err)
+	}
 }

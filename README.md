@@ -57,7 +57,7 @@ The server is configured entirely through environment variables:
 
 - **Sessions** are signed with HMAC-SHA256 and validated against the database on each request, so role/org changes and user deletion take effect within seconds. Switching an existing deployment to this build invalidates all old cookies — **every user must log in once after deploy.**
 - **CSRF tokens** are required on all UI POST forms (key create/revoke, org name, invite create/revoke); requests without a valid token are rejected with 403.
-- **Rate limiting**: repeated API-key auth failures on `/ingest` and `/api/logs` are throttled per IP (10 failures/min → 429) to blunt argon2 brute-force/DoS.
+- **Rate limiting**: repeated API-key auth failures on `/ingest` and `/api/logs` are throttled per IP (10 failures/min → 429) to blunt brute-force/DoS.
 
 ## Tracking code example
 ### Vanilla JS

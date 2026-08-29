@@ -27,4 +27,6 @@ reasonable window to release a fix before any public disclosure.
 - Keep `SESSION_SECRET` secret and rotate it if it may have leaked (rotation logs
   out all users).
 - Rotate any API key that may have been exposed; keys are shown only once at
-  creation and stored as argon2 hashes.
+  creation and stored as SHA-256 hashes. The secret is 24 characters from
+  `crypto/rand` over a 62-character alphabet (~143 bits), so a fast hash is
+  sufficient: brute force is infeasible regardless of the hash's speed.
