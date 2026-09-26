@@ -112,7 +112,8 @@ func openDB() (*DB, error) {
 // withCORS wraps an API handler with CORS headers scoped to the given origin
 // (from CORS_ORIGIN, default "*"). It is applied only to the cross-origin API
 // endpoints (/ingest, /api/logs); the browser-only UI routes are same-origin
-// and deliberately get no CORS headers.
+// and deliberately get no CORS headers. Static assets are public and allow
+// any origin on their own (see staticHandler), independent of CORS_ORIGIN.
 func withCORS(origin string, h http.Handler) http.Handler {
 	if origin == "" {
 		origin = "*"
